@@ -72,13 +72,61 @@ plot(x = model_data$dist_downtown_km, y = res, main = "Residual vs Distance to D
 abline(h = 0)
 par(mfrow = c(1, 1))
 ```
+
+```{r log-model2}
+trans_price <- log(model_data$price)
+trans_minimum_nights <- log(model_data$minimum_nights)
+log_model2 <- lm(trans_price ~ review_scores_rating * host_type + accommodates + room_type +
+                  hosts_time_as_host_years + host_is_superhost + availability_365 +
+                  number_of_reviews + dist_downtown_km + trans_minimum_nights,
+                data = model_data)
+```
+
+
+```{r log-resid-fitted2, fig.width=8, fig.height=3}
+res <- resid(log_model2)
+fitted_val <- fitted(log_model2)
+
+par(mfrow = c(1, 3))
+plot(x = fitted_val, y = res, main = "Residual vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "Residuals")
+abline(h = 0)
+qqnorm(res)
+qqline(res)
+plot(x = fitted_val, y = log(model_data$price), main = "Response vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "log(Nightly Price)")
+abline(a = 0, b = 1)
+par(mfrow = c(1, 1))
+```
+
+```{r log-resid-predictors2, fig.width=8, fig.height=3}
+par(mfrow = c(1, 3))
+plot(x = model_data$review_scores_rating, y = res, main = "Residual vs Review Rating",
+     xlab = "Rating", ylab = "Residuals")
+abline(h = 0)
+plot(x = trans_minimum_nights, y = res, main = "Residual vs log(Minimum Nights)",
+     xlab = "# of Nights", ylab = "Residuals")
+abline(h = 0)
+plot(x = model_data$dist_downtown_km, y = res, main = "Residual vs Distance to Downtown",
+     xlab = "Distance in km", ylab = "Residuals")
+abline(h = 0)
+par(mfrow = c(1, 1))
+```
 ## 5. Multicollinearity
+```{r log_model2 multicollinearity}
+vif(log_model2)
+vif(log_model2, type = "predictor")
+```
+check multicollinearity of model with vif() 
+if > 5 severe multicollinearity
+if < 5 no multicollinearity
 (NEW: vif())
 
 ## 6. Model selection
 (NEW: partial F-tests and/or stepAIC with rating × host_type forced in; compare with adj R², AIC, BIC)
 
 ## 7. Problematic observations
+check if there are influential points or outliers with 
 (NEW: Module 8 code on the final model)
 
 ## 8. Final model and answer
