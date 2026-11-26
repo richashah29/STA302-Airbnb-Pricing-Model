@@ -1,0 +1,85 @@
+---
+title: "STA302ModelV2"
+output: pdf_document
+date: "2026-11-26"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(MASS)    # stepAIC()
+library(tidyverse)
+library(car)     # boxCox(), vif()
+library(knitr)
+```
+
+## 1. Load the cleaned data
+```{r load}
+model_data <- read.csv("model_data.csv")
+
+# single listing hosts are the baseline, as in Part 1
+model_data$host_type <- relevel(factor(model_data$host_type), ref = "Single listing")
+```
+
+## 2. Preliminary model (from Part 1)
+```{r prelim-model}
+og_model <- lm(price ~ review_scores_rating * host_type + accommodates + room_type +
+                 hosts_time_as_host_years + host_is_superhost + availability_365 +
+                 number_of_reviews + dist_downtown_km + minimum_nights,
+               data = model_data)
+```
+
+## 3. Choosing a transformation
+```{r boxcox}
+boxCox(og_model)
+summary(powerTransform(og_model))
+```
+## 4. Transformed model + assumption checks
+
+```{r log-model}
+trans_price <- log(model_data$price)
+log_model <- lm(trans_price ~ review_scores_rating * host_type + accommodates + room_type +
+                  hosts_time_as_host_years + host_is_superhost + availability_365 +
+                  number_of_reviews + dist_downtown_km + minimum_nights,
+                data = model_data)
+```
+
+```{r log-resid-fitted, fig.width=8, fig.height=3}
+res <- resid(log_model)
+fitted_val <- fitted(log_model)
+
+par(mfrow = c(1, 3))
+plot(x = fitted_val, y = res, main = "Residual vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "Residuals")
+abline(h = 0)
+qqnorm(res)
+qqline(res)
+plot(x = fitted_val, y = log(model_data$price), main = "Response vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "log(Nightly Price)")
+abline(a = 0, b = 1)
+par(mfrow = c(1, 1))
+```
+
+```{r log-resid-predictors, fig.width=8, fig.height=3}
+par(mfrow = c(1, 3))
+plot(x = model_data$review_scores_rating, y = res, main = "Residual vs Review Rating",
+     xlab = "Rating", ylab = "Residuals")
+abline(h = 0)
+plot(x = model_data$minimum_nights, y = res, main = "Residual vs Minimum Nights Required",
+     xlab = "# of Nights", ylab = "Residuals")
+abline(h = 0)
+plot(x = model_data$dist_downtown_km, y = res, main = "Residual vs Distance to Downtown",
+     xlab = "Distance in km", ylab = "Residuals")
+abline(h = 0)
+par(mfrow = c(1, 1))
+```
+## 5. Multicollinearity
+(NEW: vif())
+
+## 6. Model selection
+(NEW: partial F-tests and/or stepAIC with rating × host_type forced in; compare with adj R², AIC, BIC)
+
+## 7. Problematic observations
+(NEW: Module 8 code on the final model)
+
+## 8. Final model and answer
+(NEW: coefficient table with CIs via kable(); rating slopes by host type)
