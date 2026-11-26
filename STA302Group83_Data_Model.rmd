@@ -1,0 +1,298 @@
+---
+  title: "Data Description"
+output: pdf_document
+---
+  
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+
+#install.packages(c("tidyverse", "knitr", "kableExtra", "moments"))  # run once in console, keep commented
+library(tidyverse)
+library(knitr)
+library(kableExtra)
+library(moments)
+```
+
+## 1. Load and clean the data
+
+```{r load-clean}
+raw <- read_csv("listings.csv", show_col_types = FALSE)
+
+# distance (km) to downtown Toronto (CN Tower)
+hav <- function(lat, lon, lat0 = 43.6426, lon0 = -79.3871) {
+  r <- 6371; p <- pi / 180
+  a <- sin((lat - lat0) * p / 2)^2 +
+    cos(lat * p) * cos(lat0 * p) * sin((lon - lon0) * p / 2)^2
+  2 * r * asin(sqrt(a))
+}
+
+# Only the response (price) and the 10 predictors are kept
+dat <- raw %>%
+  mutate(
+    price = parse_number(as.character(price)),
+    host_type = factor(if_else(calculated_host_listings_count == 1,
+                               "Single listing", "Multiple listings"),
+                       levels = c("Single listing", "Multiple listings")),
+    # hotel and shared rooms are rare (0.4%) and combined as "Other"
+    room_type = factor(case_when(room_type == "Entire home/apt" ~ "Entire home/apartment",
+                                 room_type == "Private room"    ~ "Private room",
+                                 TRUE                           ~ "Other"),
+                       levels = c("Entire home/apartment", "Other", "Private room")),
+    host_is_superhost = factor(case_when(
+      as.character(host_is_superhost) %in% c("t", "T", "TRUE", "true") ~ "Yes",
+      as.character(host_is_superhost) %in% c("f", "F", "FALSE", "false") ~ "No"),
+      levels = c("No", "Yes")),
+    dist_downtown_km = hav(latitude, longitude)
+  ) %>%
+  select(host_id, price, review_scores_rating, host_type, room_type, accommodates,
+         minimum_nights, availability_365, number_of_reviews,
+         hosts_time_as_host_years, host_is_superhost, dist_downtown_km)
+
+model_vars <- setdiff(names(dat), "host_id")
+model_data <- dat %>% drop_na(all_of(model_vars))
+fmt_skew <- function(s) ifelse(abs(s) >= 10, sprintf("%.1f", s), sprintf("%.2f", s))
+N <- nrow(dat)
+```
+
+## 2. Response variable: nightly price
+
+### 2a) Summary table
+
+```{r response-table}
+resp_summary <- dat %>%
+  summarise(n = sum(!is.na(price)),
+            missing = sum(is.na(price)),
+            mean = mean(price, na.rm = TRUE),
+            sd = sd(price, na.rm = TRUE),
+            min = min(price, na.rm = TRUE),
+            Q1 = quantile(price, .25, na.rm = TRUE),
+            median = median(price, na.rm = TRUE),
+            Q3 = quantile(price, .75, na.rm = TRUE),
+            p99 = quantile(price, .99, na.rm = TRUE),
+            max = max(price, na.rm = TRUE),
+            skewness = skewness(price, na.rm = TRUE))
+
+kable(round(resp_summary, 2),
+      caption = "Summary of nightly price (CAD).")
+```
+
+## 3. Predictors
+
+### 3a) Numerical predictors
+
+```{r numeric-table}
+num_spec <- tribble(
+  ~var,                       ~label,
+  "review_scores_rating",     "Review rating",
+  "accommodates",             "Accommodates",
+  "hosts_time_as_host_years", "Years as a host",
+  "availability_365",         "Availability (days)",
+  "minimum_nights",           "Minimum nights",
+  "number_of_reviews",        "Number of reviews",
+  "dist_downtown_km",         "Distance to downtown (km)"
+)
+
+num_tab <- map_dfr(seq_len(nrow(num_spec)), function(i) {
+  x <- dat[[num_spec$var[i]]]
+  tibble(
+    Predictor = num_spec$label[i],
+    `Mean (SD)` = sprintf("%.2f (%.2f)", mean(x, na.rm = TRUE), sd(x, na.rm = TRUE)),
+    Median = sprintf("%.2f", median(x, na.rm = TRUE)),
+    `[Min, Max]` = sprintf("[%.2f, %.2f]", min(x, na.rm = TRUE), max(x, na.rm = TRUE)),
+    `Missing n (%)` = sprintf("%s (%.1f)", format(sum(is.na(x)), big.mark = ","),
+                              100 * mean(is.na(x))),
+    Skewness = fmt_skew(skewness(x, na.rm = TRUE))
+  )
+})
+
+kable(num_tab, align = "lrrrrr",
+      caption = "Summary of the numerical predictors for Toronto Airbnb listings, including variables with missing data (N = 22,050).") %>%
+  kable_styling(latex_options = c("scale_down", "hold_position"))
+```
+
+### 3b) Categorical predictors
+
+```{r categorical-table}
+cat_spec <- tribble(
+  ~var,                ~label,
+  "room_type",         "Room type",
+  "host_type",         "Host type",
+  "host_is_superhost", "Superhost"
+)
+
+cat_tab <- map_dfr(seq_len(nrow(cat_spec)), function(i) {
+  x <- dat[[cat_spec$var[i]]]
+  tab <- table(as.character(x))   # categories in alphabetical order, as in Table 1
+  if (length(tab) == 0) {
+    stop("No non-missing values in '", cat_spec$var[i],
+         "'. Check how it is recoded in the cleaning chunk.")
+  }
+  tibble(
+    Predictor = c(cat_spec$label[i], rep("", length(tab) - 1)),
+    Category = names(tab),
+    `n (%)` = sprintf("%s (%.1f)", format(as.integer(tab), big.mark = ",", trim = TRUE),
+                      100 * as.integer(tab) / N),
+    `Missing n (%)` = sprintf("%d (%.1f)", sum(is.na(x)), 100 * mean(is.na(x)))
+  )
+})
+
+kable(cat_tab, align = "llrr",
+      caption = "Summary of the categorical predictors for Toronto Airbnb listings (N = 22,050).") %>%
+  kable_styling(latex_options = "hold_position")
+```
+## 4. Justifying the interaction (rating × host type)
+
+### 4a) Group summary
+
+```{r interaction-summary}
+model_data %>%
+  group_by(host_type) %>%
+  summarise(n = n(),
+            median_price = median(price),
+            mean_price = mean(price),
+            mean_rating = mean(review_scores_rating),
+            cor_price_rating = cor(price, review_scores_rating)) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
+  kable(caption = "Price and rating by host type")
+```
+
+### 4b) Model with the interaction and F-test
+
+```{r interaction-model}
+# Reference categories: single-listing host, entire home/apartment, non-superhost
+fit <- lm(price ~ host_type * review_scores_rating + room_type + host_is_superhost +
+            accommodates + availability_365 + dist_downtown_km +
+            minimum_nights + number_of_reviews + hosts_time_as_host_years,
+          data = model_data)
+
+# partial F-test: does adding the interaction improve the model?
+fit0 <- update(fit, . ~ . - host_type:review_scores_rating)
+f_test <- anova(fit0, fit)
+
+# price-rating slope for each host type
+b <- coef(fit)
+slope_single   <- unname(b["review_scores_rating"])
+slope_multiple <- unname(b["review_scores_rating"] +
+                           b["host_typeMultiple listings:review_scores_rating"])
+
+tibble(
+  Quantity = c("Slope, single-listing hosts", "Slope, multiple-listing hosts",
+               "Interaction F statistic", "Interaction p-value"),
+  Value = c(round(slope_single, 2), round(slope_multiple, 2),
+            round(f_test$F[2], 2), signif(f_test$`Pr(>F)`[2], 3))
+) %>% kable(caption = "Rating slopes by host type and test of the interaction")
+```
+
+### 4c) Figure: predicted price against rating by host type
+
+```{r interaction-figure, fig.height=4, fig.width=6.5}
+mode_of <- function(x) names(which.max(table(x)))
+
+grid <- expand_grid(
+  review_scores_rating = seq(4, 5, length.out = 100),
+  host_type = levels(model_data$host_type)
+) %>%
+  mutate(
+    host_type = factor(host_type, levels = levels(model_data$host_type)),
+    room_type = factor(mode_of(model_data$room_type), levels = levels(model_data$room_type)),
+    host_is_superhost = factor(mode_of(model_data$host_is_superhost),
+                               levels = levels(model_data$host_is_superhost)),
+    accommodates = median(model_data$accommodates),
+    availability_365 = median(model_data$availability_365),
+    dist_downtown_km = median(model_data$dist_downtown_km),
+    minimum_nights = median(model_data$minimum_nights),
+    number_of_reviews = median(model_data$number_of_reviews),
+    hosts_time_as_host_years = median(model_data$hosts_time_as_host_years)
+  )
+
+grid$pred_price <- predict(fit, newdata = grid)
+
+p_int <- ggplot(grid, aes(review_scores_rating, pred_price, colour = host_type)) +
+  geom_line(linewidth = 1.2) +
+  scale_colour_manual(values = c("Single listing" = "#1F3A70",
+                                 "Multiple listings" = "#6CA6E0")) +
+  scale_x_continuous(breaks = seq(4, 5, 0.25),
+                     labels = function(x) sprintf("%.2f", x)) +
+  labs(x = "Guest review rating (1-5)", y = "Predicted nightly price (CAD)",
+       colour = "Host type")
+
+dir.create("figures", showWarnings = FALSE)
+ggsave("figures/rating-host-interaction.png", p_int, width = 6.5, height = 4.4, dpi = 300)
+p_int
+```
+# 5) Clean the data
+```{r save-clean}
+model_data <- model_data %>%
+  filter(availability_365 > 0) %>%
+  mutate(
+    host_type = as.character(host_type),
+    room_type = recode(as.character(room_type),
+                       "Entire home/apartment" = "Entire home/apt"),
+    host_is_superhost = as.character(host_is_superhost),
+    log_min_nights = log(minimum_nights)
+  ) %>%
+  select(price, review_scores_rating, host_type, room_type, accommodates,
+         minimum_nights, availability_365, number_of_reviews,
+         hosts_time_as_host_years, host_is_superhost, dist_downtown_km,
+         log_min_nights)
+
+stopifnot(!anyNA(model_data), all(model_data$price > 0))
+
+write_csv(model_data, "model_data.csv")
+cat("Saved", format(nrow(model_data), big.mark = ","), "rows to model_data.csv\n")
+```
+
+# fitting the preliminary model
+```{r, fig.width=8, fig.height=8}
+model_data$host_type <- relevel(factor(model_data$host_type), ref = "Single listing") # single listing hosts are the baseline not the multiple
+
+og_model <- lm(price ~ review_scores_rating * host_type + accommodates + room_type +
+                 hosts_time_as_host_years + host_is_superhost + availability_365 +
+                 number_of_reviews + dist_downtown_km + minimum_nights,
+               data = model_data) # interaction term between review_scores_rating and the host_type
+
+summary(og_model)
+
+# summary of og_model
+tab <- cbind(summary(og_model)$coefficients[, c(1, 2, 4)], confint(og_model))
+tab <- round(tab, 3)
+tab[, 3] <- format.pval(tab[, 3], digits = 3, eps = 0.001)
+tab[] <- formatC(tab, format = "f", digits = 3)
+
+colnames(tab) <- c("Estimate", "SE", "p-value", "95% CI Lower", "95% CI Upper")
+rownames(tab) <- c("Intercept", "Rating", "Host Type, Multiple Listings", "Accommodates", "Room Type, Other", "Room Type, Private", "Years as host", "Superhost, Yes", "Availability", "# of Reviews", "Distance to Downtown", "Minimum Nights", "Rating * Host Type, Multiple Listings")
+tab
+```
+
+# plots the residual vs fitted plot
+```{r, fig.width=8, fig.height=3}
+residuals <- resid(og_model)
+fitted_val <- fitted(og_model)
+
+par(mfrow = c(1, 3))
+plot(x = fitted_val, y = residuals, main="Residual vs Fitted", xlab="Fitted Nightly Price (CAD)", ylab="Residuals")
+abline(h = 0)
+qqnorm(residuals)
+qqline(residuals)
+plot(x = fitted_val, y = model_data$price, main="Response vs Fitted", xlab="Fitted Nightly Price (CAD)", ylab="Nightly Price (CAD)")
+abline(a = 0, b = 1)
+par(mfrow = c(1, 1))  
+```
+
+# plots the residuals vs individual predictors
+```{r, fig.width=8, fig.height=3}
+par(mfrow = c(1, 3))  
+plot(x = model_data$review_scores_rating, y = residuals, main="Residual vs Review Score Ratings", xlab="Rating", ylab="Residuals")
+abline(h = 0)
+plot(x = model_data$minimum_nights, y = residuals, main="Residual vs Minimum Nights Required", xlab="# of Nights", ylab="Residuals")
+abline(h = 0)
+plot(x = model_data$dist_downtown_km, y = residuals, main="Residual vs Distance to Downtown", xlab="Distance in km", ylab="Residuals")
+abline(h = 0)
+par(mfrow = c(1, 1))
+```
+# plots the pairwise plot
+
+```{r, fig.width=8, fig.height=8}
+pairs(model_data[, c("review_scores_rating", "accommodates", "minimum_nights", "availability_365", "number_of_reviews", "hosts_time_as_host_years", "dist_downtown_km")], 
+      pch = ".", main = "Pairwise Plots of Numeric Predictors", labels = c("Rating", "Accommodates", "Minimum Nights", "Availability", "# of Reviews", "Years as host", "Distance to Downtown"))
+```
