@@ -1,0 +1,306 @@
+---
+title: "STA302ModelV2"
+output: pdf_document
+date: "2026-11-26"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(MASS)    # stepAIC()
+library(tidyverse)
+library(car)     # boxCox(), vif()
+library(knitr)
+```
+
+## 1. Load the cleaned data
+```{r load}
+model_data <- read.csv("model_data.csv")
+
+# single listing hosts are the baseline, as in Part 1
+model_data$host_type <- relevel(factor(model_data$host_type), ref = "Single listing")
+```
+
+## 2. Preliminary model (from Part 1)
+```{r prelim-model}
+og_model <- lm(price ~ review_scores_rating * host_type + accommodates + room_type +
+                 hosts_time_as_host_years + host_is_superhost + availability_365 +
+                 number_of_reviews + dist_downtown_km + minimum_nights,
+               data = model_data)
+```
+
+## 3. Choosing a transformation
+```{r boxcox}
+boxCox(og_model)
+summary(powerTransform(og_model))
+```
+## 4. Transformed model + assumption checks
+
+```{r log-model}
+trans_price <- log(model_data$price)
+log_model <- lm(trans_price ~ review_scores_rating * host_type + accommodates + room_type +
+                  hosts_time_as_host_years + host_is_superhost + availability_365 +
+                  number_of_reviews + dist_downtown_km + minimum_nights,
+                data = model_data)
+```
+
+```{r log-resid-fitted, fig.width=8, fig.height=3}
+res <- resid(log_model)
+fitted_val <- fitted(log_model)
+
+par(mfrow = c(1, 3))
+plot(x = fitted_val, y = res, main = "Residual vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "Residuals")
+abline(h = 0)
+qqnorm(res)
+qqline(res)
+plot(x = fitted_val, y = log(model_data$price), main = "Response vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "log(Nightly Price)")
+abline(a = 0, b = 1)
+par(mfrow = c(1, 1))
+```
+
+```{r pairwise_plots_of_predictors, fig.width=8, fig.height=8}
+pairs(model_data[, c("review_scores_rating", "accommodates", "minimum_nights", "availability_365", "number_of_reviews", "hosts_time_as_host_years", "dist_downtown_km")], 
+      pch = ".", main = "Pairwise Plots of Numeric Predictors", labels = c("Rating", "Accommodates", "Minimum Nights", "Availability", "# of Reviews", "Years as host", "Distance to Downtown"))
+```
+```{r pairwise_plots_number_of_reviews_changed, fig.width=8, fig.height=8}
+
+model_data$log_reviews <- log(model_data$number_of_reviews)
+
+pairs(model_data[, c("review_scores_rating", "accommodates", "minimum_nights", "availability_365", "log_reviews", "hosts_time_as_host_years", "dist_downtown_km")], 
+      pch = ".", main = "Pairwise Plots of Numeric Predictors", labels = c("Rating", "Accommodates", "Minimum Nights", "Availability", "log(# of Reviews)", "Years as host", "Distance to Downtown"))
+```
+```{r log-model-log-review, fig.width=8, fig.height=3}
+trans_price <- log(model_data$price)
+model_data$log_reviews <- log(model_data$number_of_reviews)
+
+log_model_log_review <- lm(trans_price ~ review_scores_rating * host_type + accommodates + room_type +
+                  hosts_time_as_host_years + host_is_superhost + availability_365 +
+                  log_reviews + dist_downtown_km + minimum_nights,
+                data = model_data)
+```
+
+```{r log-model-log-review-residuals, fig.width=8, fig.height=3}
+res <- resid(log_model_log_review)
+fitted_val <- fitted(log_model_log_review)
+
+par(mfrow = c(1, 3))
+plot(x = fitted_val, y = res, main = "Residual vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "Residuals")
+abline(h = 0)
+qqnorm(res)
+qqline(res)
+plot(x = fitted_val, y = log(model_data$price), main = "Model 2: Response vs Fitted",
+     xlab = "Fitted log(Nightly Price)", ylab = "log(Nightly Price)")
+abline(a = 0, b = 1)
+par(mfrow = c(1, 1))
+```
+log(reviews) chosen: lower AIC (6173 vs 6248), higher adj R² (0.665 vs 0.661)
+
+```{r log-model_comparison, fig.width=8, fig.height=3}
+AIC(log_model); AIC(log_model_log_review)
+summary(log_model)$adj.r.squared; summary(log_model_log_review)$adj.r.squared
+```
+
+```{r min-nights-comparison}
+# test log(minimum nights) in the final model
+model_log_min <- update(log_model_log_review, . ~ . - minimum_nights + log(minimum_nights))
+
+AIC(log_model_log_review); AIC(model_log_min)
+summary(log_model_log_review)$adj.r.squared; summary(model_log_min)$adj.r.squared
+```
+change in log minimum nights not needed since AIC 6173 --> 6187, 0.665 --> 0.664.
+
+```{r summary_log_model_log_review, fig.width=8, fig.height=3}
+# summary of log_model_log_review
+summary(log_model_log_review)
+
+tab <- cbind(summary(log_model_log_review)$coefficients[, c(1, 2, 4)], confint(log_model_log_review))
+tab <- round(tab, 3)
+tab[, 3] <- format.pval(tab[, 3], digits = 3, eps = 0.001)
+
+```
+
+```{r final-resid-predictors, fig.width=8, fig.height=8}
+res <- resid(log_model_log_review)
+
+# numeric predictors
+par(mfrow = c(2, 4))
+plot(model_data$review_scores_rating, res, main = "Rating", xlab = "Review rating (1-5)", ylab = "Residuals")
+abline(h = 0)
+plot(model_data$accommodates, res, main = "Accommodates", xlab = "Guests", ylab = "Residuals")
+abline(h = 0)
+plot(model_data$minimum_nights, res, main = "Minimum nights", xlab = "Nights", ylab = "Residuals")
+abline(h = 0)
+plot(model_data$availability_365, res, main = "Availability", xlab = "Days available", ylab = "Residuals")
+abline(h = 0)
+plot(model_data$log_reviews, res, main = "log(# of reviews)", xlab = "log(reviews)", ylab = "Residuals")
+abline(h = 0)
+plot(model_data$hosts_time_as_host_years, res, main = "Years as host", xlab = "Years", ylab = "Residuals")
+abline(h = 0)
+plot(model_data$dist_downtown_km, res, main = "Distance downtown", xlab = "km", ylab = "Residuals")
+abline(h = 0)
+plot.new()   # empty 8th panel
+par(mfrow = c(1, 1))
+```
+
+```{r final-resid-categorical, fig.width=8, fig.height=4}
+# categorical predictors
+par(mfrow = c(1, 3))
+boxplot(res ~ model_data$host_type, main = "Host type", xlab = "", ylab = "Residuals")
+abline(h = 0)
+boxplot(res ~ model_data$room_type, main = "Room type", xlab = "", ylab = "Residuals")
+abline(h = 0)
+boxplot(res ~ model_data$host_is_superhost, main = "Superhost", xlab = "", ylab = "Residuals")
+abline(h = 0)
+par(mfrow = c(1, 1))
+```
+
+## 5. Multicollinearity
+```{r log_model_log_review multicollinearity}
+vif(log_model_log_review)
+vif(log_model_log_review, type = "predictor")
+```
+No severe multicollinearity: all predictor-level GVIFs < 2; the large GVIFs for host type and the interaction are structural.
+
+## 6. Model Selection
+```{r partial f-test}
+no_room <- update(log_model_log_review, . ~ . - room_type)
+anova(no_room, log_model_log_review)   # reduced model first
+
+stepAIC(log_model_log_review,
+        scope = list(lower = ~ review_scores_rating * host_type),
+        direction = "backward", k = 2)                       # AIC
+
+stepAIC(log_model_log_review,
+        scope = list(lower = ~ review_scores_rating * host_type),
+        direction = "backward", k = log(nrow(model_data)))   # BIC
+
+summary(log_model_log_review)$adj.r.squared
+AIC(log_model_log_review); BIC(log_model_log_review)
+```
+
+## 7. Problematic observations
+```{r problematic_observations}
+final <- log_model_log_review
+n <- nrow(model_data)            # 7,619
+p <- length(coef(final)) - 1     # 12
+
+hcut    <- 2 * (p + 1) / n               # leverage
+cookcut <- qf(0.5, p + 1, n - p - 1)     # Cook's D
+fitcut  <- 2 * sqrt((p + 1) / n)         # DFFITS
+betacut <- 2 / sqrt(n)                   # DFBETAS
+
+h_i  <- hatvalues(final)
+r_i  <- rstandard(final)
+D_i  <- cooks.distance(final)
+dffits_i  <- dffits(final)
+dfbetas_i <- dfbetas(final)
+
+
+length(which(h_i > hcut))                 # leverage points
+length(which(abs(r_i) > 4))               # outliers (large n → ±4)
+length(which(D_i > cookcut))              # influential: Cook's D
+length(which(abs(dffits_i) > fitcut))     # influential: DFFITS
+length(unique(which(abs(dfbetas_i) > betacut, arr.ind = TRUE)[, 1]))  # influential: DFBETAS (any coefficient)
+
+which(abs(r_i) > 4)                  # row numbers of the outliers
+model_data[which(abs(r_i) > 4), ]    # what those listings are
+```
+
+## 8. Validation (LOOCV)
+(LOOCV MSE 0.132 ≈ training 0.131, no overfitting)
+```{r validation-selection}
+mean((resid(log_model_log_review) / (1 - hatvalues(log_model_log_review)))^2)
+mean(resid(log_model_log_review)^2)
+```
+
+## 9. Final model and answer
+```{r final_model}
+# coefficient table with % change in price
+options(knitr.kable.NA = "")
+options(scipen = 999)
+
+est <- summary(log_model_log_review)$coefficients
+tab <- cbind(est[, c(1, 2)],
+             confint(log_model_log_review),
+             "% change" = (exp(est[, 1]) - 1) * 100,
+             "p-value"  = est[, 4])
+
+tab[c(1, 3, 13), "% change"] <- NA
+
+tab[9, 1:4] <- tab[9, 1:4] * 30
+tab[9, "% change"] <- (exp(tab[9, 1]) - 1) * 100
+
+tab <- round(tab, 4)                      # 4 decimals
+
+
+
+tab[, "% change"] <- round(tab[, "% change"], 1)
+tab[, "p-value"]  <- format.pval(tab[, "p-value"], digits = 3, eps = 0.001)
+
+colnames(tab) <- c("Estimate", "SE", "95% CI Lower", "95% CI Upper", "% change", "p-value")
+rownames(tab) <- c("Intercept", "Rating", "Host type: Multiple listings", "Accommodates",
+                   "Room type: Other", "Room type: Private room", "Years as host",
+                   "Superhost: Yes", "Availability (per 30 days)", "log(# of reviews)",
+                   "Distance to downtown (km)", "Minimum nights",
+                   "Rating x Multiple listings")
+
+kable(tab, align = "r",
+      caption = "Final model of log nightly price for 7,619 short-term Toronto Airbnb listings. Baselines: single-listing host, entire home/apt, non-superhost.")
+
+# rating slope for multiple-listing hosts (refit with multiple listings as the baseline)
+model_data$host_type_m <- relevel(model_data$host_type, ref = "Multiple listings")
+m_multi <- lm(trans_price ~ review_scores_rating * host_type_m + accommodates + room_type +
+                hosts_time_as_host_years + host_is_superhost + availability_365 +
+                log_reviews + dist_downtown_km + minimum_nights, data = model_data)
+
+# rating slopes for each host type, with 95% CIs, as % change per 0.1 rating point
+slopes <- rbind(
+  "Single listing"    = c(coef(log_model_log_review)["review_scores_rating"],
+                          confint(log_model_log_review)["review_scores_rating", ]),
+  "Multiple listings" = c(coef(m_multi)["review_scores_rating"],
+                          confint(m_multi)["review_scores_rating", ]))
+
+colnames(slopes) <- c("% change", "95% CI Lower", "95% CI Upper")
+
+kable(round((exp(0.1 * slopes) - 1) * 100, 2), align = "r",
+      caption = "Percent change in nightly price per 0.1-point increase in rating, by host type (95% CI).")
+```
+## 10. Interaction plot
+```{r interaction-plot-final, fig.width=6.5, fig.height=4}
+
+mode_of <- function(x) names(which.max(table(x)))
+
+grid <- expand_grid(
+  review_scores_rating = seq(4, 5, length.out = 100),
+  host_type = levels(model_data$host_type)
+) %>%
+  mutate(
+    host_type = factor(host_type, levels = levels(model_data$host_type)),
+    room_type = mode_of(model_data$room_type),
+    host_is_superhost = mode_of(model_data$host_is_superhost),
+    accommodates = median(model_data$accommodates),
+    availability_365 = median(model_data$availability_365),
+    dist_downtown_km = median(model_data$dist_downtown_km),
+    minimum_nights = median(model_data$minimum_nights),
+    log_reviews = median(model_data$log_reviews),                     # CHANGED: log reviews
+    hosts_time_as_host_years = median(model_data$hosts_time_as_host_years)
+  )
+
+# CHANGED: final model, back-transformed from log to dollars with exp()
+grid$pred_price <- exp(predict(log_model_log_review, newdata = grid))
+
+p_int <- ggplot(grid, aes(review_scores_rating, pred_price, colour = host_type)) +
+  geom_line(linewidth = 1.2) +
+  scale_colour_manual(values = c("Single listing" = "#1F3A70",
+                                 "Multiple listings" = "#6CA6E0")) +
+  scale_x_continuous(breaks = seq(4, 5, 0.25),
+                     labels = function(x) sprintf("%.2f", x)) +
+  labs(x = "Guest review rating (1-5)", y = "Predicted nightly price (CAD)",
+       colour = "Host type")
+
+dir.create("figures", showWarnings = FALSE)
+ggsave("figures/interaction-final.png", p_int, width = 6.5, height = 4.4, dpi = 300)
+p_int
+```
