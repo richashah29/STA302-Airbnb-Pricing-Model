@@ -332,3 +332,77 @@ boxplot(res ~ model_data$room_type, main = "Room type", xlab = "", ylab = "Resid
 
 dev.off()
 ```
+
+```{r final-table-print}
+library(gridExtra)
+library(grid)
+library(gtable)
+
+final <- log_model_log_review
+s <- summary(final)
+
+# coefficient table
+ct <- as.data.frame(coef(s))
+names(ct) <- c("Estimate", "SE", "t", "p")
+
+# availability per 30 days
+av <- grepl("availability", rownames(ct))
+ct[av, c("Estimate", "SE")] <- ct[av, c("Estimate", "SE")] * 30
+
+# % change; blank for intercept, host type and interaction
+ct$pct <- (exp(ct$Estimate) - 1) * 100
+no_pct <- rownames(ct) == "(Intercept)" | grepl("host_type", rownames(ct))
+ct$pct[no_pct] <- NA
+
+# GVIF per predictor, matched to coefficient rows
+gv <- car::vif(final, type = "predictor")
+pred_names <- rownames(gv)
+
+ct$gvif <- sapply(rownames(ct), function(cn) {
+  if (cn == "(Intercept)" || grepl(":", cn)) return(NA)
+  hit <- pred_names[startsWith(cn, pred_names)]
+  if (length(hit) == 0) return(NA)
+  gv[hit[which.max(nchar(hit))], "GVIF"]
+})
+
+tab <- data.frame(
+  Term       = c("(Intercept)", "Review rating", "Host type: Multiple listings",
+                 "Accommodates (guests)", "Room type: Other", "Room type: Private room",
+                 "Years as host", "Superhost: Yes", "Availability (per 30 days)",
+                 "log(Number of reviews)", "Distance to downtown (km)",
+                 "Minimum nights", "Rating × Multiple listings"),
+  Estimate   = as.character(round(ct$Estimate, 3)),
+  SE         = as.character(round(ct$SE, 3)),
+  t          = as.character(round(ct$t, 2)),
+  p          = format.pval(ct$p, digits = 2, eps = 0.001),
+  `% change` = ifelse(is.na(ct$pct), "", as.character(round(ct$pct, 1))),
+    GVIF       = ifelse(is.na(ct$gvif), "", as.character(round(ct$gvif, 2))),
+  check.names = FALSE
+)
+
+# model fit statistics for the footnote
+f <- s$fstatistic
+fit_line <- sprintf(
+  "n = %d  |  R² = %.3f  |  Adjusted R² = %.3f  |  Residual SE = %.3f\nF = %.1f on %d and %d df, p %s",
+  nobs(final), s$r.squared, s$adj.r.squared, s$sigma,
+  f[1], f[2], f[3],
+  format.pval(pf(f[1], f[2], f[3], lower.tail = FALSE), eps = 0.001)
+)
+note_line <- "Response: log(price). % change = (exp(estimate) - 1) x 100. Availability per 30 days.\nGVIF from car::vif(type = \"predictor\"); the interaction is included in the rating and host type GVIFs."
+
+# build table with title and footnote
+g <- tableGrob(tab, rows = NULL, theme = ttheme_default(base_size = 13))
+title <- textGrob("Final model summary", gp = gpar(fontsize = 16, fontface = "bold"))
+foot  <- textGrob(paste(fit_line, note_line, sep = "\n"), gp = gpar(fontsize = 11))
+
+g <- gtable_add_rows(g, unit(2.5, "lines"), pos = 0)
+g <- gtable_add_grob(g, title, t = 1, l = 1, r = ncol(g))
+g <- gtable_add_rows(g, unit(5, "lines"), pos = -1)
+g <- gtable_add_grob(g, foot, t = nrow(g), l = 1, r = ncol(g))
+
+# save
+dir.create("figures", showWarnings = FALSE)
+ggsave("figures/final-model-table.png", g, width = 9, height = 6.5, dpi = 300)
+ggsave("figures/final-model-table.pdf", g, width = 9, height = 6.5)
+```
+```
