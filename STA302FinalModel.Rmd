@@ -1,7 +1,7 @@
 ---
 title: "STA302ModelV2"
 output: pdf_document
-date: "2026-11-26"
+date: "2026-12-03"
 ---
 
 ```{r setup, include=FALSE}
@@ -161,7 +161,7 @@ par(mfrow = c(1, 1))
 vif(log_model_log_review)
 vif(log_model_log_review, type = "predictor")
 ```
-No severe multicollinearity: all predictor-level GVIFs < 2; the large GVIFs for host type and the interaction are structural.
+No severe multicollinearity; all predictor-level GVIFs < 2; the large GVIFs for host type and the interaction are structural.
 
 ## 6. Model Selection
 ```{r partial f-test}
@@ -268,40 +268,91 @@ kable(round((exp(0.1 * slopes) - 1) * 100, 2), align = "r",
       caption = "Percent change in nightly price per 0.1-point increase in rating, by host type (95% CI).")
 ```
 ## 10. Interaction plot
-```{r interaction-plot-final, fig.width=6.5, fig.height=4}
+```{r interaction-plot-final, fig.width=8.5, fig.height=6}
 
-mode_of <- function(x) names(which.max(table(x)))
+# log(nightly prices) vs guest review rating for different host types (single vs multiple-listing)
+make_grid <- function(ratings) {
+  expand_grid(
+    review_scores_rating = ratings,
+    host_type = levels(model_data$host_type)
+  ) %>%
+    mutate(
+      host_type = factor(host_type, levels = levels(model_data$host_type)),
+      room_type = "Entire home/apt",
+      host_is_superhost = 'Yes',
+      accommodates = median(model_data$accommodates),
+      availability_365 = median(model_data$availability_365),
+      dist_downtown_km = median(model_data$dist_downtown_km),
+      minimum_nights = median(model_data$minimum_nights),
+      log_reviews = median(model_data$log_reviews),
+      hosts_time_as_host_years = median(model_data$hosts_time_as_host_years)
+    )
+}
 
-grid <- expand_grid(
-  review_scores_rating = seq(4, 5, length.out = 100),
-  host_type = levels(model_data$host_type)
-) %>%
-  mutate(
-    host_type = factor(host_type, levels = levels(model_data$host_type)),
-    room_type = mode_of(model_data$room_type),
-    host_is_superhost = mode_of(model_data$host_is_superhost),
-    accommodates = median(model_data$accommodates),
-    availability_365 = median(model_data$availability_365),
-    dist_downtown_km = median(model_data$dist_downtown_km),
-    minimum_nights = median(model_data$minimum_nights),
-    log_reviews = median(model_data$log_reviews),                     # CHANGED: log reviews
-    hosts_time_as_host_years = median(model_data$hosts_time_as_host_years)
+grid <- make_grid(seq(1, 5, length.out = 200))
+pr <- predict(log_model_log_review, newdata = grid, interval = "confidence")
+grid$fit <- pr[, "fit"]
+grid$lwr <- pr[, "lwr"]
+grid$upr <- pr[, "upr"]
+
+eq_data <- make_grid(c(0, 1))
+eq_data$fit <- predict(log_model_log_review, newdata = eq_data)
+
+eq <- eq_data %>%
+  group_by(host_type) %>%
+  summarise(a = fit[review_scores_rating == 0],
+            b = fit[review_scores_rating == 1] - fit[review_scores_rating == 0],
+            .groups = "drop") %>%
+  mutate(label = sprintf("%s\nlog(price) = %.2f %s %.3f × rating",
+                         host_type, a, ifelse(b < 0, "−", "+"), abs(b)))
+
+eq_labels <- setNames(eq$label, as.character(eq$host_type))
+cols <- c("Single listing" = "#1F3A70", "Multiple listings" = "#4C9BE8")
+
+p_int <- ggplot(grid, aes(review_scores_rating, fit,
+                          colour = host_type, fill = host_type)) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.2, colour = NA) +
+  geom_line(linewidth = 1.6) +
+  scale_colour_manual(values = cols, labels = eq_labels) +
+  scale_fill_manual(values = cols) +
+  scale_x_continuous(breaks = 1:5, limits = c(1, 5)) +
+  guides(fill = "none",
+         colour = guide_legend(nrow = 1, byrow = TRUE,
+                               override.aes = list(linewidth = 2.2))) +
+  labs(
+    title = "log(Nightly Price) vs. Guest Rating by Host Type",
+    subtitle = "Controlling for other predictors",
+    x = "Guest review rating (1–5)",
+    y = "log(Nightly Price)",
+    colour = NULL
+  ) +
+  theme_minimal(base_size = 13, base_family = 'Helvetica') +
+  theme(
+    text = element_text(colour = "#0B1B3A"),
+    plot.title = element_text(face = "bold", size = 17, colour = "#0B1B3A"),
+    plot.subtitle = element_text(size = 13, colour = "#0B1B3A"),
+    plot.title.position = "plot",
+    axis.title = element_text(size = 12, colour = "#0B1B3A"),
+    axis.text = element_text(size = 11, colour = "#0B1B3A"),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    panel.grid.major.y = element_line(colour = "grey88", linewidth = 0.4),
+    legend.position = "bottom",
+    legend.text = element_text(size = 11, colour = "#0B1B3A", lineheight = 1.1),
+    legend.key.width = unit(1.2, "cm"),
+    legend.key.height = unit(0.6, "cm"),
+    legend.spacing.x = unit(0.8, "cm"),
+    legend.margin = margin(t = 8),
+    plot.margin = margin(14, 16, 12, 12),
+    plot.background = element_rect(fill = "white", colour = NA)
   )
 
-# CHANGED: final model, back-transformed from log to dollars with exp()
-grid$pred_price <- exp(predict(log_model_log_review, newdata = grid))
-
-p_int <- ggplot(grid, aes(review_scores_rating, pred_price, colour = host_type)) +
-  geom_line(linewidth = 1.2) +
-  scale_colour_manual(values = c("Single listing" = "#1F3A70",
-                                 "Multiple listings" = "#6CA6E0")) +
-  scale_x_continuous(breaks = seq(4, 5, 0.25),
-                     labels = function(x) sprintf("%.2f", x)) +
-  labs(x = "Guest review rating (1-5)", y = "Predicted nightly price (CAD)",
-       colour = "Host type")
-
+# save figure
 dir.create("figures", showWarnings = FALSE)
-ggsave("figures/interaction-final.png", p_int, width = 6.5, height = 4.4, dpi = 300)
+ggsave("figures/interaction-final.png", p_int, width = 8.5, height = 6,
+       dpi = 600, bg = "white", device = ragg::agg_png)
+ggsave("figures/interaction-final.pdf", p_int, width = 8.5, height = 6,
+       device = cairo_pdf)
 p_int
 ```
 
@@ -404,5 +455,4 @@ g <- gtable_add_grob(g, foot, t = nrow(g), l = 1, r = ncol(g))
 dir.create("figures", showWarnings = FALSE)
 ggsave("figures/final-model-table.png", g, width = 9, height = 6.5, dpi = 300)
 ggsave("figures/final-model-table.pdf", g, width = 9, height = 6.5)
-```
 ```
