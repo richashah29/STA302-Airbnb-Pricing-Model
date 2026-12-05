@@ -361,8 +361,8 @@ p_int
 res <- resid(log_model_log_review)
 fitted_val <- fitted(log_model_log_review)
 
-png("figures/final-diagnostics.png", width = 3600, height = 2700, res = 300)
-par(mfrow = c(3, 4), mar = c(4, 4, 2.5, 1), cex.main = 1.3, cex.lab = 1.1)
+png("figures/final-diagnostics.png", width = 3000, height = 2000, res = 300)
+par(mfrow = c(2, 3), mar = c(4, 4, 2.5, 1), cex.main = 1.3, cex.lab = 1.1)
 
 # assumptions + condition 1
 plot(fitted_val, res, main = "Residuals vs Fitted", xlab = "Fitted log(price)", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
@@ -371,15 +371,16 @@ plot(fitted_val, log(model_data$price), main = "Response vs Fitted",
      xlab = "Fitted log(price)", ylab = "log(price)"); abline(a = 0, b = 1, col = "red", lwd = 2)
 
 # residuals vs each predictor
-plot(model_data$review_scores_rating, res, main = "Rating", xlab = "Review rating", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
-plot(model_data$accommodates, res, main = "Accommodates", xlab = "Guests", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
+# plot(model_data$review_scores_rating, res, main = "Rating", xlab = "Review rating", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
+# plot(model_data$accommodates, res, main = "Accommodates", xlab = "Guests", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
 plot(model_data$minimum_nights, res, main = "Minimum nights", xlab = "Nights", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
-plot(model_data$availability_365, res, main = "Availability", xlab = "Days", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
+# plot(model_data$availability_365, res, main = "Availability", xlab = "Days", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
 plot(model_data$log_reviews, res, main = "log(# reviews)", xlab = "log(reviews)", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
-plot(model_data$hosts_time_as_host_years, res, main = "Years as host", xlab = "Years", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
-plot(model_data$dist_downtown_km, res, main = "Distance downtown", xlab = "km", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
-boxplot(res ~ model_data$host_type, main = "Host type", xlab = "", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
+# plot(model_data$hosts_time_as_host_years, res, main = "Years as host", xlab = "Years", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
+# plot(model_data$dist_downtown_km, res, main = "Distance downtown", xlab = "km", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
+# boxplot(res ~ model_data$host_type, main = "Host type", xlab = "", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
 boxplot(res ~ model_data$room_type, main = "Room type", xlab = "", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
+# boxplot(res ~ model_data$host_is_superhost, main = "Superhost", xlab = "", ylab = "Residuals"); abline(h = 0, col = "red", lwd = 2)
 
 dev.off()
 ```
